@@ -565,3 +565,29 @@ num   pkts bytes target     prot opt in     out     source               destina
 ```
 
 #### Step 2: Add the rate limit rules
+
+Server VM
+
+```
+user1@server:~$ sudo iptables -I INPUT 4 -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --set --name SSH
+
+user1@server:~$ sudo iptables -I INPUT 5 -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --update --seconds 60 --name SSH -j DROP
+
+user1@server:~$ sudo iptables -L -n -v --line-numbers
+Chain INPUT (policy DROP 21 packets, 1638 bytes)
+num   pkts bytes target     prot opt in     out     source               destination         
+1        8   496 ACCEPT     all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
+2     3950  289K ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+3        0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate INVALID
+4        0     0            tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: SET name: SSH side: source mask: 255.255.255.255
+5        0     0 DROP       tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: UPDATE seconds: 60 name: SSH side: source mask: 255.255.255.255
+6        1    52 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW
+7        0     0 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:80 ctstate NEW
+8        0     0 ACCEPT     icmp --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
+
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+num   pkts bytes target     prot opt in     out     source               destination         
+
+Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+num   pkts bytes target     prot opt in     out     source               destination      
+```
