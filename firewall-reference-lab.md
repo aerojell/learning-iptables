@@ -1,12 +1,51 @@
-# Hands-On Firewall Lab: iptables Reference
+% Hands-On Firewall Lab: iptables Reference
 
 **Lessons 1 to 3, with corrected exercises, answer key, and command reference**
 
-Revision 2, 2026-12-02. Lab: Ubuntu Server VMs in VirtualBox on a Windows 11 host.
+Revision 2, 2026-12-02
 
 This is a living reference. Exercises are marked **Verified** when you have run them in your lab and the results matched, **Corrected** when a lab result showed my first version was wrong, and **Not yet run** when they are written but untested here. The revision log at the end lists every change.
 
-[TOC]
+<!-- toc:start -->
+**Contents**
+
+- [1. Lab setup](#1-lab-setup)
+  - [1.1 Layout](#11-layout)
+  - [1.2 Build steps (VirtualBox)](#12-build-steps-virtualbox)
+  - [1.3 VirtualBox network modes](#13-virtualbox-network-modes)
+  - [1.4 Static IPs with netplan](#14-static-ips-with-netplan)
+  - [1.5 Working habits](#15-working-habits)
+- [2. Lesson 1: Mental model and observation](#2-lesson-1-mental-model-and-observation)
+  - [Exercise 1: Scan the server with nmap (Corrected)](#exercise-1-scan-the-server-with-nmap-corrected)
+  - [Exercise 2: Capture a TCP handshake and teardown (Verified)](#exercise-2-capture-a-tcp-handshake-and-teardown-verified)
+  - [Exercise 3: Read the current rules (Verified)](#exercise-3-read-the-current-rules-verified)
+  - [Lesson 1 checkpoint questions and answers](#lesson-1-checkpoint-questions-and-answers)
+- [3. Lesson 2: Basic allow and deny rules](#3-lesson-2-basic-allow-and-deny-rules)
+  - [Exercise 1: Block port 80 (Verified)](#exercise-1-block-port-80-verified)
+  - [Exercise 2: DROP versus REJECT (Verified for A to C)](#exercise-2-drop-versus-reject-verified-for-a-to-c)
+  - [Exercise 3: Default-deny policy (Verified)](#exercise-3-default-deny-policy-verified)
+  - [Exercise 4: Rule order (Verified)](#exercise-4-rule-order-verified)
+  - [Lesson 2 checkpoint questions and answers](#lesson-2-checkpoint-questions-and-answers)
+- [4. Lesson 3: Stateful filtering](#4-lesson-3-stateful-filtering)
+  - [Exercise 1: See the problem, then fix it (Verified)](#exercise-1-see-the-problem-then-fix-it-verified)
+  - [Exercise 2: Inspect the connection table (Verified)](#exercise-2-inspect-the-connection-table-verified)
+  - [Exercise 3 (revised): Why the RELATED state matters (Corrected, Verified)](#exercise-3-revised-why-the-related-state-matters-corrected-verified)
+  - [Exercise 4: A complete stateful ruleset (Verified)](#exercise-4-a-complete-stateful-ruleset-verified)
+  - [Exercise 5: Rate-limit new SSH connections (Corrected, Verified)](#exercise-5-rate-limit-new-ssh-connections-corrected-verified)
+  - [Lesson 3 checkpoint questions and answers](#lesson-3-checkpoint-questions-and-answers)
+- [5. Command reference](#5-command-reference)
+  - [nmap](#nmap)
+  - [ss](#ss)
+  - [nc (OpenBSD netcat)](#nc-openbsd-netcat)
+  - [curl](#curl)
+  - [tcpdump](#tcpdump)
+  - [systemctl](#systemctl)
+  - [iptables](#iptables)
+  - [recent module (per-source rate limiting)](#recent-module-per-source-rate-limiting)
+  - [nft](#nft)
+- [6. Troubleshooting notes from the lab](#6-troubleshooting-notes-from-the-lab)
+- [7. Revision log and open items](#7-revision-log-and-open-items)
+<!-- toc:end -->
 
 # 1. Lab setup
 
@@ -751,7 +790,6 @@ Pair a `--set` rule with a later `--update ... -j DROP` rule, both above the ACC
 | 11 | Predicted the INVALID counter would be 0 in Ex 4 | It dropped 1 packet of 52 bytes (not identified) |
 | 12 | Ex 5 expected the first three attempts to connect | That holds for `--hitcount 4`. The listing in your lab showed `hit_count: 5`, so four connected. Dropped SYNs and their retransmits are counted separately |
 | 13 | Ex 5 loop was easy to mistype | `-w` needs a value (`-w 2`); without it `nc` reports `timeout invalid` and sends nothing |
-
 **Not yet run in your lab:** Lesson 2 Ex 2 Part D (plain `REJECT`) and the nft version of Ex 4.
 
 **Planned additions:** Lesson 4 (nftables: tables, sets, saving rulesets), Lesson 5 (NAT and routing with the `gateway` VM), Lesson 6 (logging and debugging), Lesson 7 (capstone with automated tests), and optional topics (cloud firewalls, Kubernetes NetworkPolicies, WAFs, IPv6). Corrections found while working through them will be added to the log above.
