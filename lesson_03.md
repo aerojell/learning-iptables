@@ -569,25 +569,68 @@ num   pkts bytes target     prot opt in     out     source               destina
 Server VM
 
 ```
-user1@server:~$ sudo iptables -I INPUT 4 -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --set --name SSH
+ user1@server:~$ sudo iptables -I INPUT 4 -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --set --name SSH
+user1@server:~$ sudo iptables -I INPUT 5 -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --update --seconds 60 --hitcount 5 --name SSH -j DROP
+user1@server:~$ sudo iptables -Z 
 
-user1@server:~$ sudo iptables -I INPUT 5 -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --update --seconds 60 --name SSH -j DROP
-
-user1@server:~$ sudo iptables -L -n -v --line-numbers
-Chain INPUT (policy DROP 21 packets, 1638 bytes)
+user1@server:~$ sudo iptables -L INPUT -n -v --line-numbers
+Chain INPUT (policy DROP 0 packets, 0 bytes)
 num   pkts bytes target     prot opt in     out     source               destination         
-1        8   496 ACCEPT     all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
-2     3950  289K ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+1        0     0 ACCEPT     all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
+2      146  9688 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
 3        0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate INVALID
 4        0     0            tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: SET name: SSH side: source mask: 255.255.255.255
-5        0     0 DROP       tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: UPDATE seconds: 60 name: SSH side: source mask: 255.255.255.255
-6        1    52 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW
+5        0     0 DROP       tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: UPDATE seconds: 60 hit_count: 5 name: SSH side: source mask: 255.255.255.255
+6        0     0 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW
+7        0     0 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:80 ctstate NEW
+8        0     0 ACCEPT     icmp --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
+```
+
+#### Step 3: Test from client
+
+Client VM
+
+```
+user1@client:~$ for i in 1 2 3 4 5 6; do nc -zv -w 2 10.0.2.10 22; echo "attempt $i exit=$?"; done 
+Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
+attempt 1 exit=0
+Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
+attempt 2 exit=0
+Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
+attempt 3 exit=0
+Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
+attempt 4 exit=0
+nc: connect to 10.0.2.10 port 22 (tcp) timed out: Operation now in progress
+attempt 5 exit=1
+nc: connect to 10.0.2.10 port 22 (tcp) timed out: Operation now in progress
+attempt 6 exit=1
+```
+
+#### Step 4: Read the result on server
+
+```
+user1@server:~$ sudo iptables -L INPUT -n -v --line-numbers
+Chain INPUT (policy DROP 0 packets, 0 bytes)
+num   pkts bytes target     prot opt in     out     source               destination         
+1        0     0 ACCEPT     all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
+2      562 38592 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+3        0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate INVALID
+4        8   480            tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: SET name: SSH side: source mask: 255.255.255.255
+5        4   240 DROP       tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW recent: UPDATE seconds: 60 hit_count: 5 name: SSH side: source mask: 255.255.255.255
+6        4   240 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22 ctstate NEW
 7        0     0 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:80 ctstate NEW
 8        0     0 ACCEPT     icmp --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
 
-Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
-num   pkts bytes target     prot opt in     out     source               destination         
+user1@server:~$ sudo cat /proc/net/xt_recent/SSH
+src=10.0.2.20 ttl: 64 last_seen: 4450962399 oldest_pkt: 12 4450959279, 4450959289, 4450959299, 4450959307, 4450959316, 4450959316, 4450960374, 4450960374, 4450961224, 4450961224, 4450962399, 4450962399
+```
 
-Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
-num   pkts bytes target     prot opt in     out     source               destination      
+#### Step 5: Check that the block lifts
+
+Client VM
+
+```
+# Wait 60 seconds
+user1@client:~$ nc -zv -w 2 10.0.2.10 22
+Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
 ```
