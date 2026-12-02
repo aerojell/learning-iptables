@@ -2,7 +2,7 @@
 
 **Lessons 1 to 3, with corrected exercises, answer key, and command reference**
 
-Revision 1, 2026-11-18. Lab: Ubuntu Server VMs in VirtualBox on a Windows 11 host.
+Revision 2, 2026-12-02. Lab: Ubuntu Server VMs in VirtualBox on a Windows 11 host.
 
 This is a living reference. Exercises are marked **Verified** when you have run them in your lab and the results matched, **Corrected** when a lab result showed my first version was wrong, and **Not yet run** when they are written but untested here. The revision log at the end lists every change.
 
@@ -400,7 +400,7 @@ A packet passes through every table on the hook, and an accept in one table does
 python3 -m http.server 8000
 ```
 
-## Exercise 1: See the problem, then fix it (Not yet run)
+## Exercise 1: See the problem, then fix it (Verified)
 
 On `server`, build default-deny:
 
@@ -417,15 +417,34 @@ curl -m 5 -I http://10.0.2.20:8000
 ping -c 2 -W 2 10.0.2.20
 ```
 
-Both fail. With `sudo tcpdump -ni enp0s3 port 8000` running, you see the server's SYN go out and the client's SYN-ACK come back repeatedly: the reply reaches the server and INPUT drops it. Add the stateful rule at the top:
+Both fail: `curl` times out (`curl: (28) Connection timed out`) and `ping` shows 100% loss. Capture on the **server** (`sudo tcpdump -ni enp0s3 port 8000`) while you retry. Observed in your lab:
+
+- The client's SYN-ACK arrives at the server's interface about 1.6 ms after each SYN, but the server never sends the final ACK, and its retransmitted SYNs are identical to the first (`ecr 0`). Its TCP stack never saw a SYN-ACK: INPUT dropped it after the capture point.
+- The client keeps retransmitting its SYN-ACK for about 35 seconds, long after `curl` gave up.
+- A capture on the **client** shows only that the client sent the SYN-ACK. It cannot prove where the drop happened. `tcpdump` watches the interface of whichever machine runs it, in both directions, and `port 8000` matches either source or destination port.
+- Incoming packets are captured before the INPUT chain runs, which is why you see packets that iptables then drops. As far as I know, outgoing packets are captured after the OUTPUT chain, so an OUTPUT drop would not appear (not tested here).
+
+Add the stateful rule at the top:
 
 ```bash
 sudo iptables -I INPUT 1 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ```
 
-Repeat the `curl` and `ping`; both work, and rule 1's counter climbs. Nothing new is allowed in from outside: scan the server from `client` and confirm.
+Repeat the `curl` and `ping`; both work, rule 1's counter climbs, and the policy line reads `DROP 0 packets`. Nothing new is allowed in from outside: from `client`, `sudo nmap -sS -p 22,80,45678 10.0.2.10` shows 22 open (the SSH rule) and 80 and 45678 filtered (new inbound SYNs are state NEW, so the state rule does not match them).
 
-## Exercise 2: Inspect the connection table (Not yet run)
+Rule 1's counter counts only packets **arriving** at the server. The server's own SYN, request and ACKs leave through OUTPUT and are not counted. Established SSH sessions also count there, so a big number does not mean `curl` traffic.
+
+**Diagnosing a failing `curl`:** the error message tells you where to look.
+
+| Message | Meaning | Look at |
+|---|---|---|
+| `(28) Connection timed out` | The handshake never finished | Firewall, routing, host down |
+| `(7) Failed to connect`, instantly | A reset came back | Nothing is listening |
+| `(28) Operation timed out ... with 0 bytes received` | The handshake finished, then silence | The application. In your lab the `python3 -m http.server` on `client` had been suspended (`jobs` showed `Stopped`, and `ss -tln` showed a Recv-Q of 4 on the LISTEN line); `fg` resumed it |
+
+A listening program that is not running `accept()` still lets the kernel complete handshakes until its queue fills, which is why the connection looked fine at the TCP level.
+
+## Exercise 2: Inspect the connection table (Verified)
 
 ```bash
 sudo conntrack -L                         # list tracked connections
@@ -433,7 +452,18 @@ sudo conntrack -E                         # live event stream (run during a curl
 cat /proc/sys/net/netfilter/nf_conntrack_count
 ```
 
-Entries show both directions of one connection plus a countdown timer. In the event stream you see `[NEW]`, `[UPDATE]` and `[DESTROY]` as the TCP state moves through `SYN_SENT`, `SYN_RECV`, `ESTABLISHED`, `TIME_WAIT`.
+Entries show both directions of one connection (the original, then the reply with source and destination swapped) plus a countdown timer. Observed event stream for one `curl`:
+
+| Event | State | Timer set | Meaning |
+|---|---|---|---|
+| `[NEW]` | `SYN_SENT` `[UNREPLIED]` | 120 s | The server's SYN was seen |
+| `[UPDATE]` | `SYN_RECV` | 60 s | The SYN-ACK was seen (`[UNREPLIED]` gone) |
+| `[UPDATE]` | `ESTABLISHED` `[ASSURED]` | 432000 s (5 days) | Handshake finished |
+| `[UPDATE]` | `FIN_WAIT` | 120 s | A FIN was seen |
+| `[UPDATE]` | `CLOSE_WAIT` | 60 s | Shutdown moved on |
+| `[DESTROY]` | | | Entry removed |
+
+Conntrack state names are its own bookkeeping and do not map one-to-one onto TCP's states, so do not over-read a label such as `CLOSE_WAIT`. This entry went from `CLOSE_WAIT` straight to `DESTROY` with no `TIME_WAIT`, which I read as the entry timing out (inference). `nf_conntrack_count` was 3, matching the three SSH sessions left in the table. Conntrack updates its state before the INPUT chain runs, so seeing a packet in the table does not prove INPUT accepted it (my understanding, not tested).
 
 ## Exercise 3 (revised): Why the RELATED state matters (Corrected, Verified)
 
@@ -496,7 +526,7 @@ Now `nc` prints `error received (port closed)` and the policy line reads `DROP 0
 
 **Clean up:** `sudo iptables -P INPUT ACCEPT` then `sudo iptables -F`.
 
-## Exercise 4: A complete stateful ruleset (Not yet run)
+## Exercise 4: A complete stateful ruleset (Verified)
 
 ```bash
 sudo iptables -P INPUT ACCEPT
@@ -512,7 +542,9 @@ sudo iptables -P INPUT DROP
 
 Loopback is allowed, replies are allowed, invalid packets are dropped, new connections are allowed only to SSH and HTTP, and pings are allowed. Everything else hits the DROP policy. Test: from `client`, `sudo nmap -sS -p 22,80,45678 10.0.2.10` shows 22 and 80 open and 45678 filtered; from `server`, `curl -m 5 -I http://10.0.2.20:8000` and `ping -c 2 10.0.2.20` still work.
 
-## Exercise 5: Rate-limit new SSH connections (Corrected, Not yet run)
+Observed in your lab: nmap showed 22 and 80 open and 45678 filtered (`eba` is only nmap's name for that port number). The policy line read `DROP 2 packets, 88 bytes`, probably nmap's SYN to 45678 plus its automatic retry. Rule 2 (`ESTABLISHED,RELATED`) counted 1280 packets, while the SSH `NEW` rule counted 1 packet of 44 bytes (nmap's SYN). The INVALID rule dropped 1 packet of 52 bytes, a bare TCP packet with the timestamp option; I could not identify it from the counters. The outbound `ping` replies were accepted by rule 2 as ESTABLISHED, so no echo-reply rule is needed.
+
+## Exercise 5: Rate-limit new SSH connections (Corrected, Verified)
 
 **Correction:** my first version inserted the rate-limit rules at positions 5 and 6, which in the Exercise 4 ruleset is *below* the SSH ACCEPT (rule 4), so they would never have matched. The SSH ACCEPT is rule 4, so insert at 4 and 5:
 
@@ -526,10 +558,23 @@ sudo iptables -L INPUT -v -n --line-numbers   # both must sit above the "tcp dpt
 Test from `client`:
 
 ```bash
-for i in 1 2 3 4 5 6; do nc -zv -w 2 10.0.2.10 22; done
+for i in 1 2 3 4 5 6; do nc -zv -w 2 10.0.2.10 22; echo "attempt $i exit=$?"; done
 ```
 
-I expect the first three attempts to connect and later ones to time out, with the block lifting after about 60 seconds without new attempts, and the counter on the DROP rule climbing. Treat the exact count as a prediction until you run it. Keep the console open if you test with real SSH logins.
+`-w` needs a value. Leaving out the `2` makes `nc` read the host as the timeout (`nc: timeout invalid: 10.0.2.10`) and send nothing, so every counter stays 0. Zero the counters first with `sudo iptables -Z`.
+
+**Observed in your lab.** The listing showed `hit_count: 5` on rule 5 (I do not know whether the command used 5 or the listing differs from it; check with `sudo iptables -S INPUT`). Attempts 1 to 4 printed `succeeded!` and attempts 5 and 6 timed out. The block starts on the attempt whose count reaches `--hitcount`, so `--hitcount 4` would block from the 4th attempt. Counters afterwards:
+
+| Rule | Packets | Why |
+|---|---|---|
+| 4 (`recent --set`) | 8 | Every new SSH SYN: 4 accepted plus 4 later dropped |
+| 5 (DROP) | 4 | Two timed-out attempts, each sending its SYN twice (original plus a retransmit after about a second) |
+| 6 (ACCEPT) | 4 | The four connections that got through |
+| Policy | 0 | The drops were by rule 5, not the default |
+
+`/proc/net/xt_recent/SSH` held 12 timestamps for the client: 4 single entries for the accepted attempts and 4 pairs for the dropped SYNs (rule 4 recorded each, then rule 5 matched and added its own). Because `--update` refreshes the entry on every dropped attempt, the block lasts until 60 seconds after the last attempt. After a 60 second pause, a new `nc -zv -w 2 10.0.2.10 22` succeeded. Keep the console open if you test with real SSH logins, since four quick logins can block your own address.
+
+To reset the counters use `sudo iptables -Z`. To empty the `recent` list for a fresh test, wait 60 seconds or try `echo / | sudo tee /proc/net/xt_recent/SSH` (not tested here).
 
 **Clean up:**
 
@@ -548,8 +593,9 @@ sudo iptables -L INPUT -v -n
 5. *In Part B, which state were the ICMP errors in?* RELATED, never ESTABLISHED, so an ESTABLISHED-only rule cannot accept them.
 6. *In Part C, why do the counting rules below rule 1 show 0?* First match wins: rule 1 accepted the packets, so they never reached the rules below it.
 7. *Name a real-server situation where dropping RELATED traffic causes a problem.* ICMP errors such as "fragmentation needed" used for path MTU discovery are RELATED. Dropping them can make some connections stall (small packets work, large ones hang), and applications may also wait for timeouts instead of getting quick errors.
-8. *Why match SSH and HTTP on `--ctstate NEW` in Exercise 4?* It states the intent explicitly: only connection-opening packets are admitted to those ports, and the rest of each session rides on the ESTABLISHED rule.
-9. *Why must the rate-limit rules go above the SSH ACCEPT?* First match wins. If the ACCEPT came first, SSH packets would be accepted before the `recent` rules ever saw them.
+8. *Why match SSH and HTTP on `--ctstate NEW` in Exercise 4?* Only the first packet of a session is NEW; every later packet is ESTABLISHED and already accepted by rule 2. The NEW match keeps the rule narrow and states the intent. In your Exercise 4 counters the SSH NEW rule counted 1 packet while the ESTABLISHED rule counted 1280. For plain SSH the match changes little when the INVALID drop sits above it, but it matters for Exercise 5, where only new connections should be counted.
+9. *Why must the rate-limit rules go above the SSH ACCEPT?* First match wins. If the ACCEPT came first, new SSH connections would be accepted before the `recent` rules saw them, so nothing would be recorded or dropped. Rule 4 (`--set`) must also sit above rule 5 so each attempt is recorded before it is checked. Your counters showed it: rule 4 saw 8 SYNs, rule 6 only the 4 that got through.
+10. *A `curl` fails with `Operation timed out ... with 0 bytes received`. What does that tell you?* The TCP handshake finished and the application never answered, so look at the service, not the firewall.
 
 # 5. Command reference
 
@@ -639,6 +685,20 @@ Listener syntax: `nc -l -k 45678` (the port is an argument; `-p` sets a source p
 | `-m conntrack --ctstate S` | Match connection state |
 | `-j ACCEPT / DROP / REJECT` | Action. `REJECT --reject-with tcp-reset` answers with a reset |
 | (no `-j`) | Count only, then continue |
+| `-S [CHAIN]` | Print rules as commands (shows the exact options you entered) |
+| `-L ... -Z` | List and zero the counters in one step (the listing shows the old values) |
+
+## recent module (per-source rate limiting)
+
+| Option | Meaning |
+|---|---|
+| `-m recent --name SSH` | Use the list named SSH (shared between rules; see `/proc/net/xt_recent/SSH`) |
+| `--set` | Record the source address and the current time; always matches |
+| `--update` | Match if the address is in the list and meets `--seconds` and `--hitcount`; also refreshes its timestamp |
+| `--seconds 60` | Count only hits from the last 60 seconds |
+| `--hitcount N` | Require at least N hits |
+
+Pair a `--set` rule with a later `--update ... -j DROP` rule, both above the ACCEPT for that service.
 
 ## nft
 
@@ -665,6 +725,12 @@ Listener syntax: `nc -l -k 45678` (the port is an argument; `-p` sets a source p
 | No internet in VM during install or update | Adapter 1 must be NAT (and Cable Connected ticked) |
 | Locked out by a firewall rule | Use the console and `sudo reboot` (rules are not persistent) |
 | `nc` background job stops | `Stopped (tty input)`: run it in its own window without `&` |
+| `curl`: `(28) Connection timed out` | The handshake never finished: firewall drop, routing, or host down |
+| `curl`: `(7) Failed to connect`, instantly | A reset came back: nothing is listening on that port |
+| `curl`: `(28) Operation timed out ... 0 bytes received` | Handshake finished, no response: the application is stuck. A suspended server shows `Stopped` in `jobs` and a Recv-Q above 0 on its LISTEN line in `ss -tln`; resume with `fg` |
+| `nc: timeout invalid: <host>` | `-w` needs a value: `nc -zv -w 2 host port` |
+| A rule's counter is much bigger than the test traffic | Established SSH sessions and other traffic count too. Zero first with `iptables -Z`, or put a counting rule above it |
+| Server's clock is days off in `Date:` headers or logs | A VM paused or saved while time passed. `sudo timedatectl set-ntp true` while NAT is connected, or set it by hand |
 
 # 7. Revision log and open items
 
@@ -680,7 +746,12 @@ Listener syntax: `nc -l -k 45678` (the port is an argument; `-p` sets a source p
 | 6 | Used `nc -l -k -p 9000` | The port is an argument: `nc -l -k 9000` |
 | 7 | Lesson 3 Ex 5 inserted rate-limit rules at positions 5 and 6 | They must go above the SSH ACCEPT (rule 4): insert at 4 and 5 |
 | 8 | Said Lesson 3 prerequisites assumed no internet | A working NAT Adapter 2 gives the VM a route out; untick Cable Connected during exercises |
+| 9 | Read conntrack `CLOSE_WAIT` as "first FIN came from the client" | Conntrack state names are its own bookkeeping. The event stream showed `FIN_WAIT` then `CLOSE_WAIT`. Reading withdrawn |
+| 10 | Predicted 8 to 12 packets on rule 1 after a successful `curl` (Lesson 3 Ex 1) | INPUT counts only inbound packets; 6 were observed |
+| 11 | Predicted the INVALID counter would be 0 in Ex 4 | It dropped 1 packet of 52 bytes (not identified) |
+| 12 | Ex 5 expected the first three attempts to connect | That holds for `--hitcount 4`. The listing in your lab showed `hit_count: 5`, so four connected. Dropped SYNs and their retransmits are counted separately |
+| 13 | Ex 5 loop was easy to mistype | `-w` needs a value (`-w 2`); without it `nc` reports `timeout invalid` and sends nothing |
 
-**Not yet run in your lab:** Lesson 2 Ex 2 Part D and the nft version of Ex 4; Lesson 3 Exercises 1, 2, 4 and 5.
+**Not yet run in your lab:** Lesson 2 Ex 2 Part D (plain `REJECT`) and the nft version of Ex 4.
 
 **Planned additions:** Lesson 4 (nftables: tables, sets, saving rulesets), Lesson 5 (NAT and routing with the `gateway` VM), Lesson 6 (logging and debugging), Lesson 7 (capstone with automated tests), and optional topics (cloud firewalls, Kubernetes NetworkPolicies, WAFs, IPv6). Corrections found while working through them will be added to the log above.
