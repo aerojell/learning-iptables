@@ -753,3 +753,182 @@ num   pkts bytes target     prot opt in     out     source               destina
 Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
 num   pkts bytes target     prot opt in     out     source               destination  
 ```
+### Exercise 4: Rule Order (NFT)
+
+#### Step 1: Add ruleset
+
+Server VM
+```
+user1@server:~$ sudo nft list ruleset
+[sudo: authenticate] Password:                                            
+table ip filter {
+        chain INPUT {
+                type filter hook input priority filter; policy accept;
+        }
+}
+
+user1@server:~$ sudo nft add table inet lab
+user1@server:~$ sudo nft list ruleset
+table ip filter {
+        chain INPUT {
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab {
+}
+
+user1@server:~$ sudo nft add chain inet lab input '{ type filter hook input priority 0; policy accept; }'
+user1@server:~$ sudo nft list ruleset
+table ip filter {
+        chain INPUT {
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab {
+        chain input {
+                type filter hook input priority filter; policy accept;
+        }
+}
+
+user1@server:~$ sudo nft add rule inet lab input tcp dport 80 counter drop
+user1@server:~$ sudo nft list ruleset
+table ip filter {
+        chain INPUT {
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab {
+        chain input {
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 0 bytes 0 drop
+        }
+}
+
+user1@server:~$ sudo nft add rule inet lab input tcp dport 80 counter accept
+user1@server:~$ sudo nft list ruleset
+table ip filter {
+        chain INPUT {
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab {
+        chain input {
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 0 bytes 0 drop
+                tcp dport 80 counter packets 0 bytes 0 accept
+        }
+}
+
+user1@server:~$ sudo nft -a list ruleset
+table ip filter { # handle 1
+        chain INPUT { # handle 1
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab { # handle 2
+        chain input { # handle 1
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 0 bytes 0 drop # handle 2
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 3
+        }
+}
+```
+
+#### Step 2: Test Rule Set
+
+Client VM
+
+```
+user1@client:~$ curl -m 5 -I http://10.0.2.10
+curl: (28) Connection timed out after 5006 milliseconds
+```
+
+Server VM
+
+```
+# Shows increase in dropped packet count
+user1@server:~$ sudo nft -a list ruleset
+table ip filter { # handle 1
+        chain INPUT { # handle 1
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab { # handle 2
+        chain input { # handle 1
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 5 bytes 300 drop # handle 2
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 3
+        }
+}
+```
+
+#### Step 3: Allow Traffic
+
+```
+# Now allow port 80 traffic
+user1@server:~$ sudo nft insert rule inet lab input tcp dport 80 counter accept
+user1@server:~$ sudo nft -a list ruleset
+table ip filter { # handle 1
+        chain INPUT { # handle 1
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab { # handle 2
+        chain input { # handle 1
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 4
+                tcp dport 80 counter packets 5 bytes 300 drop # handle 2
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 3
+        }
+}
+```
+
+Client VM
+```
+# Traffic to port 80 now works
+user1@client:~$ curl -m 5 -I http://10.0.2.10
+HTTP/1.1 200 OK
+Server: nginx/1.28.3 (Ubuntu)
+Date: Wed, 02 Dec 2026 22:25:04 GMT
+Content-Type: text/html
+Content-Length: 615
+Last-Modified: Mon, 09 Nov 2026 20:59:24 GMT
+Connection: keep-alive
+ETag: "6af2342c-267"
+Accept-Ranges: bytes
+
+```
+
+#### Step 4: Delete by handle number
+
+Server VM
+```
+user1@server:~$ sudo nft -a list ruleset
+table ip filter { # handle 1
+        chain INPUT { # handle 1
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab { # handle 2
+        chain input { # handle 1
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 4
+                tcp dport 80 counter packets 5 bytes 300 drop # handle 2
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 3
+        }
+}
+user1@server:~$ sudo nft delete rule inet lab input handle 2
+user1@server:~$ sudo nft -a list ruleset
+table ip filter { # handle 1
+        chain INPUT { # handle 1
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet lab { # handle 2
+        chain input { # handle 1
+                type filter hook input priority filter; policy accept;
+                tcp dport 80 counter packets 6 bytes 394 accept # handle 4
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 3
+        }
+}
+```
