@@ -18,6 +18,7 @@ Here's the [hands-on lesson plan](firewall-reference-lab.md) from Claude.  It's 
 ## Software
 - [VirtualBox](https://www.virtualbox.org/)
 - [Tabby](https://tabby.sh/) - Open source cross platform terminal client (SSH, Powershell, etc)
+- [MarkText](https://marktext.me/) - Open source markdown viewer/editor
 
 ## Sections
   - [Virtual Box Setup](virtualbox-setup.md) - Setting up VirtualBox and VMs (server, client, gateway)
