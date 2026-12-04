@@ -199,3 +199,110 @@ Accept-Ranges: bytes
 user1@client:~$ nc -zv -w 3 10.0.2.10 22
 Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
 ```
+#### Step 2 - A named set you can change without touching the rules
+
+Server VM
+```
+user1@server:~$ sudo nft add set inet fw allowed_ports '{ type inet_service; }'
+
+user1@server:~$ sudo nft add element inet fw allowed_ports '{ 22, 80 }'
+
+user1@server:~$ sudo nft add rule inet fw input tcp dport @allowed_ports counter accept
+
+user1@server:~$ sudo nft -a list chain inet fw input
+table inet fw {
+        chain input { # handle 1
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 6196 bytes 453975 accept # handle 4
+                ct state invalid counter packets 0 bytes 0 drop # handle 5
+                iifname "lo" counter packets 124 bytes 9148 accept # handle 6
+                icmp type echo-request counter packets 0 bytes 0 accept # handle 9
+                tcp dport { 22, 80 } counter packets 2 bytes 120 accept # handle 11
+                tcp dport @allowed_ports counter packets 0 bytes 0 accept # handle 13
+        }
+}
+
+user1@server:~$ sudo nft list set inet fw allowed_ports
+table inet fw {
+        set allowed_ports {
+                type inet_service
+                elements = { 22, 80 }
+        }
+}
+
+user1@server:~$ sudo nft list ruleset
+table ip filter {
+        chain INPUT {
+                type filter hook input priority filter; policy accept;
+        }
+}
+table inet fw {
+        set allowed_ports {
+                type inet_service
+                elements = { 22, 80 }
+        }
+
+        chain input {
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 6482 bytes 474659 accept
+                ct state invalid counter packets 0 bytes 0 drop
+                iifname "lo" counter packets 124 bytes 9148 accept
+                icmp type echo-request counter packets 0 bytes 0 accept
+                tcp dport { 22, 80 } counter packets 2 bytes 120 accept
+                tcp dport @allowed_ports counter packets 0 bytes 0 accept
+        }
+}
+
+user1@server:~$ sudo nft -a list chain inet fw input
+table inet fw {
+        chain input { # handle 1
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 6636 bytes 485167 accept # handle 4
+                ct state invalid counter packets 0 bytes 0 drop # handle 5
+                iifname "lo" counter packets 124 bytes 9148 accept # handle 6
+                icmp type echo-request counter packets 0 bytes 0 accept # handle 9
+                tcp dport { 22, 80 } counter packets 2 bytes 120 accept # handle 11
+                tcp dport @allowed_ports counter packets 0 bytes 0 accept # handle 13
+        }
+}
+user1@server:~$ sudo nft delete rule inet fw input handle 11
+
+user1@server:~$ sudo nft -a list chain inet fw input
+table inet fw {
+        chain input { # handle 1
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 6828 bytes 497799 accept # handle 4
+                ct state invalid counter packets 0 bytes 0 drop # handle 5
+                iifname "lo" counter packets 124 bytes 9148 accept # handle 6
+                icmp type echo-request counter packets 0 bytes 0 accept # handle 9
+                tcp dport @allowed_ports counter packets 0 bytes 0 accept # handle 13
+        }
+}
+```
+
+```
+user1@client:~$ curl -m 5 -I http://10.0.2.10
+HTTP/1.1 200 OK
+Server: nginx/1.28.3 (Ubuntu)
+Date: Fri, 04 Dec 2026 00:02:13 GMT
+Content-Type: text/html
+Content-Length: 615
+Last-Modified: Mon, 09 Nov 2026 20:59:24 GMT
+Connection: keep-alive
+ETag: "6af2342c-267"
+Accept-Ranges: bytes
+```
+
+```
+user1@server:~$ sudo nft -a list chain inet fw input
+table inet fw {
+        chain input { # handle 1
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 6890 bytes 502217 accept # handle 4
+                ct state invalid counter packets 0 bytes 0 drop # handle 5
+                iifname "lo" counter packets 124 bytes 9148 accept # handle 6
+                icmp type echo-request counter packets 0 bytes 0 accept # handle 9
+                tcp dport @allowed_ports counter packets 1 bytes 60 accept # handle 13
+        }
+}
+```
