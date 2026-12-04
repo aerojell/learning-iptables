@@ -145,3 +145,57 @@ table inet fw { # handle 4
 
 
 ```
+
+### Exercise 2: Sets
+
+#### Step 1 - An anonymous set (inline list)
+
+Server VM
+
+```
+user1@server:~$ sudo nft -a list chain inet fw input
+table inet fw {
+        chain input { # handle 1
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 4524 bytes 336041 accept # handle 4
+                ct state invalid counter packets 0 bytes 0 drop # handle 5
+                iifname "lo" counter packets 124 bytes 9148 accept # handle 6
+                tcp dport 22 counter packets 1 bytes 52 accept # handle 7
+                tcp dport 80 counter packets 0 bytes 0 accept # handle 8
+                icmp type echo-request counter packets 0 bytes 0 accept # handle 9
+        }
+}
+user1@server:~$ sudo nft add rule inet fw input tcp dport { 22, 80 } counter accept
+user1@server:~$ sudo nft delete rule inet fw input handle 7
+user1@server:~$ sudo nft delete rule inet fw input handle 8
+user1@server:~$ sudo nft -a list chain inet fw input
+table inet fw {
+        chain input { # handle 1
+                type filter hook input priority filter; policy drop;
+                ct state established,related counter packets 4979 bytes 367321 accept # handle 4
+                ct state invalid counter packets 0 bytes 0 drop # handle 5
+                iifname "lo" counter packets 124 bytes 9148 accept # handle 6
+                icmp type echo-request counter packets 0 bytes 0 accept # handle 9
+                tcp dport { 22, 80 } counter packets 0 bytes 0 accept # handle 11
+        }
+}
+```
+
+Client VM
+
+```
+# test from the client VM
+user1@client:~$ curl -m 5 -I http://10.0.2.10
+HTTP/1.1 200 OK
+Server: nginx/1.28.3 (Ubuntu)
+Date: Thu, 03 Dec 2026 23:42:15 GMT
+Content-Type: text/html
+Content-Length: 615
+Last-Modified: Mon, 09 Nov 2026 20:59:24 GMT
+Connection: keep-alive
+ETag: "6af2342c-267"
+Accept-Ranges: bytes
+
+user1@client:~$ nc -zv -w 3 10.0.2.10 22
+Connection to 10.0.2.10 22 port [tcp/ssh] succeeded!
+```
